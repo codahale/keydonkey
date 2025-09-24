@@ -3,7 +3,6 @@ package s3
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -25,8 +24,8 @@ func NewKeyStore(bucket string, client *s3.Client) *KeyStore {
 	return &KeyStore{bucket: bucket, client: client}
 }
 
-func (s *KeyStore) Get(ctx context.Context, id string, minVersion uint64) (found bool, pk []byte, version uint64, err error) {
-	glob, filename := keyGlobAndFilename(id, minVersion)
+func (s *KeyStore) Get(ctx context.Context, storageID []byte, minVersion uint64) (found bool, pk []byte, version uint64, err error) {
+	glob, filename := keyGlobAndFilename(storageID, minVersion)
 
 	getResp, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
@@ -69,13 +68,13 @@ Decode:
 	return true, key.PK, key.Version, nil
 }
 
-func (s *KeyStore) Put(ctx context.Context, id string, pk []byte, version uint64) error {
-	b, err := json.Marshal(&keyData{ID: id, PK: pk, Version: version})
+func (s *KeyStore) Put(ctx context.Context, storageID []byte, pk []byte, version uint64) error {
+	b, err := json.Marshal(&keyData{PK: pk, Version: version})
 	if err != nil {
 		return err
 	}
 
-	_, filename := keyGlobAndFilename(id, version)
+	_, filename := keyGlobAndFilename(storageID, version)
 	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(filename),
@@ -86,14 +85,12 @@ func (s *KeyStore) Put(ctx context.Context, id string, pk []byte, version uint64
 }
 
 type keyData struct {
-	ID      string
 	PK      []byte
 	Version uint64
 }
 
-func keyGlobAndFilename(id string, version uint64) (glob, filename string) {
-	hash := sha256.Sum256([]byte(id))
-	hexLabel := hex.EncodeToString(hash[:])
+func keyGlobAndFilename(storageID []byte, version uint64) (glob, filename string) {
+	hexLabel := hex.EncodeToString(storageID)
 	glob = path.Join(hexLabel[:2], hexLabel[2:4], hexLabel)
 	filename = filepath.Join(hexLabel[:2], hexLabel[2:4], hexLabel, fmt.Sprintf("%s-%016x.json", hexLabel, version))
 	return glob, filename

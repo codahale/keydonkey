@@ -65,6 +65,11 @@ func (d *Directory) Publish(ctx context.Context, id string, pk ed25519.PublicKey
 	h.Write(pk)
 	h.Sum(commitment[:0])
 
+	// Derive an opaque storage ID via HMAC(ck, id).
+	h = hmac.New(sha256.New, d.ck)
+	h.Write([]byte(id))
+	storageID := h.Sum(nil)
+
 	// Insert the label and the commitment into the prefix tree. Both are opaque values which do not reveal information
 	// about the key ID, the key version, or the key itself.
 	if err := d.tree.Insert(ctx, label, commitment); err != nil {
@@ -77,7 +82,7 @@ func (d *Directory) Publish(ctx context.Context, id string, pk ed25519.PublicKey
 	}
 
 	// Insert the key into the shared database.
-	if err := d.keys.Put(ctx, id, pk, version); err != nil {
+	if err := d.keys.Put(ctx, storageID, pk, version); err != nil {
 		return nil, err
 	}
 
@@ -117,8 +122,13 @@ func (d *Directory) Lookup(ctx context.Context, id string, minVersion uint64) (*
 		return nil, err
 	}
 
-	// Lookup the key from the database by ID.
-	found, pk, version, err := d.keys.Get(ctx, id, minVersion)
+	// Derive an opaque storage ID via HMAC(ck, id).
+	h := hmac.New(sha256.New, d.ck)
+	h.Write([]byte(id))
+	storageID := h.Sum(nil)
+
+	// Lookup the key from the database by storage ID.
+	found, pk, version, err := d.keys.Get(ctx, storageID, minVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +177,7 @@ func (d *Directory) Lookup(ctx context.Context, id string, minVersion uint64) (*
 	}
 
 	// Re-derive the commitment opening via HMAC(ck, label || version || pk).
-	h := hmac.New(sha256.New, d.ck)
+	h.Reset()
 	h.Write(label[:])
 	_ = binary.Write(h, binary.BigEndian, version)
 	h.Write(pk)
